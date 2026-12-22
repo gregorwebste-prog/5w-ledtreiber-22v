@@ -160,6 +160,9 @@ Messung unter Last aufgeschlagen. So sind Innenwiderstand, Kabel und **Kälte** 
 
 Gemessen (EVE 3500 mAh, Zimmertemperatur, 1,6 A Entladung): 3,42 V → 3,26 V am Kabelende = 160 mV ≈ **100 mΩ**
 (davon ca. 30 mV Minus- und 20 mV Plusleitung). Auf Stufe 5 (~2,1 A) also ≈ 0,2 V, in der Kälte deutlich mehr.
+Mit v1.10 direkt an den Akkupolen gemessen: **3,436 V aus → 3,31 V auf Stufe 5** (≈ 125 mV an der Zelle, ≈ 60 mΩ bei ~2,1 A);
+an der Platine kommen Kabel (~30 mΩ) und Schutz-FETs dazu. Bei Zimmertemperatur reicht Stufe 5 rechnerisch bis ca. 3,05 V Ruhespannung
+(dann 2,7 V unter Last an der Platine), in der Kälte (doppelter Widerstand) nur bis ca. 3,4 V – darunter schaltet die Lampe auf Stufe 4.
 
 **Warum nur Stufe 5 korrigiert wird:** Auf Stufe 1–4 wird in der PWM-Pause gemessen, also fast ohne Last.
 Im PWM-Puls zieht der Booster auf **jeder** Stufe den vollen Strom (~2 A) – der Einbruch im Puls ist überall gleich groß,
