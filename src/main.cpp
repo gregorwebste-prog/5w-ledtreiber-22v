@@ -48,7 +48,8 @@
  *                                erst auf Stufe 1 (2 s lang) -> Licht aus
  *   Stufe 5 unter Last < 2.7 V -> ebenso Stufe fuer Stufe runter (Kaelte)
  *   Temperatur               -> Taster-LED blinkt umso schneller je heisser,
- *                               ab 70 C runter auf Stufe 4, ab 80 C auf Stufe 3;
+ *                               ab 75 C runter auf Stufe 4, ab 80 C auf Stufe 3
+ *                               (sehr schnelles Blinken = gesperrt, frei unter 65 / 70 C);
  *                               wieder hoch nur von Hand (gesperrt bis abgekuehlt)
  *
  * Wenn aus: Power-Down-Sleep, Aufwachen per Pin-Interrupt am Taster.
@@ -135,12 +136,13 @@ static const uint16_t NTC_TAB[11] = { 788, 684, 569, 456, 354, 270, 204, 153, 11
 // Beim Drosseln wird die eingestellte Stufe selbst runtergesetzt -> nach dem Abkuehlen
 // springt die Lampe NICHT von selbst zurueck, man muss wieder hochschalten (gesperrt,
 // solange es zu heiss ist: Freigabe erst THERM_HYST_C unter der Schwelle).
-static const int8_t THERM_WARN_C  = 70;  // ab hier max. Stufe 4 (Index 3) - Einfach: Standard
+static const int8_t THERM_WARN_C  = 75;  // ab hier max. Stufe 4 (Index 3) - Einfach: Standard
 static const int8_t THERM_HOT_C   = 80;  // ab hier max. Stufe 3 (Index 2) - Einfach: Klein
-static const int8_t THERM_HYST_C  = 5;
+static const int8_t THERM_HYST_C  = 10;  // Freigabe: Stufe 5 unter 65 C, Stufe 4 unter 70 C
 
 // Taster-LED Blinkperiode je nach Temperatur
-//   < 40 C: Dauerlicht, 40..49: langsam, 50..59, 60..69, >= 70: sehr schnell
+//   < 40 C: Dauerlicht, 40..49: langsam, 50..59, ab 60 C: mittel
+//   sehr schnell = Hitze-Sperre aktiv. Hoert das schnelle Blinken auf -> wieder hochschaltbar.
 static const uint16_t TEMP_BLINK_PERIOD[4] = { 1600, 800, 400, 150 };
 
 // ---- Laden (nur im Aus-Zustand) ----
@@ -784,10 +786,11 @@ static void outputUpdate(uint16_t now) {
         tled = (e < blinks) && ((e % shortP) < BATT_ON_MS);
     } else if (mode != MODE_OFF) {
         // Temperaturanzeige
-        if (tempC < 40) {
+        if (tempC < 40 && thermMax == NUM_LEVELS - 1) {
             tled = true;
         } else {
-            uint8_t idx = (tempC >= 70) ? 3 : (uint8_t)((tempC - 40) / 10);
+            uint8_t idx = (thermMax < NUM_LEVELS - 1) ? 3                       // gesperrt
+                        : (tempC >= 60) ? 2 : (uint8_t)((tempC - 40) / 10);
             uint16_t p = TEMP_BLINK_PERIOD[idx];
             tled = (now % p) < (p / 2);
         }

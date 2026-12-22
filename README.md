@@ -172,8 +172,10 @@ eine kleinere Stufe senkt nur den Mittelwert.
 | < 40 °C | leuchtet dauerhaft |
 | 40 – 49 °C | blinkt langsam (1,6 s Periode) |
 | 50 – 59 °C | 0,8 s |
-| 60 – 69 °C | 0,4 s |
-| ≥ 70 °C | sehr schnell (0,15 s) |
+| ab 60 °C | 0,4 s |
+| **Hitze-Sperre aktiv** (ab 75 °C bis wieder unter 65 °C) | **sehr schnell (0,15 s)** |
+
+Hört das sehr schnelle Blinken auf, ist die Sperre weg und man darf wieder hochschalten.
 
 Wenn das Licht aus ist, ist die Taster-LED aus (außer bei Akkuanzeige und Ladeanzeige).
 
@@ -217,8 +219,9 @@ USB erkannt ab 4,0 V, weg unter 3,0 V.
 | Einschalten nach Unterspannungs-Drossel | wieder mit der gemerkten Stufe probieren (z. B. wieder warm) |
 | Einschalten bei Akku < **2,8 V** (Ruhespannung) | Lampe bleibt aus, Taster-LED zeigt 1 Blinker (leer) |
 | Einschalten bei schwachem Akku | passender Drosselschritt wird **sofort** gesetzt (nicht erst nach je 2 s) |
-| Platine ≥ **70 °C** | **runter auf Stufe 4** (Einfach: Max → Standard), Stufe 5 gesperrt bis unter 65 °C |
-| Platine ≥ **80 °C** | **runter auf Stufe 3** (Einfach: → Klein), Stufe 4 gesperrt bis unter 75 °C |
+| Platine ≥ **75 °C** | **runter auf Stufe 4** (Einfach: Max → Standard), Stufe 5 gesperrt bis unter 65 °C |
+| Platine ≥ **80 °C** | **runter auf Stufe 3** (Einfach: → Klein), Stufe 4 gesperrt bis unter 70 °C |
+| Strobe bei Hitze | nimmt die höchste erlaubte Stufe (45 % bzw. 20 %), nach dem Abkühlen automatisch wieder voll |
 | nach dem Abkühlen | Lampe bleibt auf der niedrigeren Stufe – **wieder hoch nur von Hand** (kein ständiges Hin- und Herspringen) |
 | **15 min** ununterbrochen auf Stufe 5 | automatisch 1 Stufe runter, manuell wieder hochschaltbar (Timer startet neu) |
 
@@ -274,8 +277,8 @@ Ruhestrom ca. 25–30 µA, hauptsächlich der NTC-Teiler (R8 + NTC ≈ 20 µA) u
 | `SAG_SETTLE_MS` / `SAG_MAX_MV` | 300 / 1000 | Einbruch-Messung auf Stufe 5: Wartezeit / Obergrenze |
 | `BATT_STEPS_MV[]` | 3300 … 4000 | Schwellen der Akkuanzeige |
 | `NTC_TAB[]` | | ADC-Werte für 0 … 100 °C (B = 3950) |
-| `THERM_WARN_C` / `THERM_HOT_C` | 70 / 80 | thermische Drosselung (→ Stufe 4 / Stufe 3) |
-| `TEMP_BLINK_PERIOD[]` | 1600, 800, 400, 150 | Blinkperioden Temperaturanzeige |
+| `THERM_WARN_C` / `THERM_HOT_C` / `THERM_HYST_C` | 75 / 80 / 10 | thermische Drosselung (→ Stufe 4 / Stufe 3), Freigabe 10 K darunter |
+| `TEMP_BLINK_PERIOD[]` | 1600, 800, 400, 150 | Blinkperioden Temperaturanzeige (150 = Hitze-Sperre) |
 | `USB_ON_MV` / `USB_OFF_MV` | 4000 / 3000 | USB-Erkennung an PA1 |
 | `CHG_FULL_MIN_MV` / `CHG_FLAT_S` | 4050 / 1200 | „voll“: ab 4,05 V und 20 min kein Anstieg |
 
@@ -318,7 +321,7 @@ Programmiert wird über **UPDI** (Pin 6 / PA0, Stecker „Prog“) mit einem Ser
 (CP210x USB-UART, TX/RX über Diode/Widerstand auf UPDI). Upload: `pio run -t upload`.
 Falls der Adapter eine andere COM-Nummer bekommt, `upload_port` anpassen.
 
-Speicherbedarf: 3987 von 4096 Byte Flash (**nur noch ~100 Byte frei!**), 74 Byte RAM.
+Speicherbedarf: 4003 von 4096 Byte Flash (**nur noch ~100 Byte frei!**), 74 Byte RAM.
 
 ---
 
@@ -357,5 +360,6 @@ Speicherbedarf: 3987 von 4096 Byte Flash (**nur noch ~100 Byte frei!**), 74 Byte
 | `v1.7` | Im Normalbetrieb: Doppelklick sofort aus, 3. Klick gleich hinterher wieder ein in Strobe |
 | `v1.8` | Rsense 0,81 Ω + Stufe 5 = 96,5 % (−10 % Leistung); Unterspannung: Stufe für Stufe runter statt sofort aus; Lasteinbruch auf Stufe 5 wird gemessen statt geschätzt (Kälte) |
 | `v1.9` | Zwei Programme (Normal / Einfach, Wechsel per 5 s halten + 3 Klicks, im EEPROM); Halten = dunkler mit Wiederholung, Akkuanzeige per langem Druck entfernt; Hitze-Drosselung setzt die Stufe dauerhaft runter (70 °C → 4, 80 °C → 3); Ladeanzeige korrigiert um Ladestrom × Widerstand |
+| `v1.10` | Hitze: Drosseln ab 75 °C (statt 70), Freigabe 65 / 70 °C; sehr schnelles Blinken der Taster-LED = Sperre aktiv; VREF_MV = 1094 kalibriert |
 
 Zurück auf eine Version: `git checkout v1.0` (danach `pio run -t upload`), zurück zum neuesten Stand: `git checkout main`.
