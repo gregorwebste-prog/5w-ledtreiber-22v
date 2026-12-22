@@ -10,8 +10,9 @@
  *   PA3 (Pin 7) = taster_led (aktiv high, D4 + R13)
  *   PA0 (Pin 6) = UPDI
  *
- *   LED-Strom: Rsense = 0.43 + 0.33 = 0.76 Ohm -> I = 190 mV / 0.76 = 250 mA
- *              (COB max. 300 mA -> passt)
+ *   LED-Strom: Rsense = 0.25 + 0.56 = 0.81 Ohm -> I = 190 mV / 0.81 = 235 mA
+ *              (COB max. 300 mA -> passt). Stufe 5 = 96.5 % PWM -> zusammen
+ *              ca. 10 % weniger Leistung als die alte Version (250 mA, 100 %).
  *
  * Bedienung:
  *   AUS:
@@ -31,8 +32,10 @@
  *   Beim Einschalten wird der Akkustand automatisch auf der Taster-LED angezeigt.
  *
  * Schutz:
- *   Akku < 3.3 V (2 s lang)  -> Helligkeit drosseln + Haupt-LED Doppelblink
- *   Akku < 3.0 V (2 s lang)  -> Licht aus
+ *   Akku < 3.3 / 3.15 / 3.0 V (je 2 s) -> Helligkeit drosseln + Haupt-LED Doppelblink
+ *   Akku < 2.8 V              -> jede Sekunde 1 Stufe runter, bis es reicht;
+ *                                erst auf Stufe 1 (2 s lang) -> Licht aus
+ *   Stufe 5 unter Last < 2.7 V -> ebenso Stufe fuer Stufe runter (Kaelte)
  *   Temperatur               -> Taster-LED blinkt umso schneller je heisser,
  *                               ab 70 C / 80 C wird zusaetzlich gedrosselt
  *
@@ -56,8 +59,10 @@
 static const uint16_t PWM_TOP = 999;
 
 // ---- Helligkeitsstufen in Promille (5 Stufen, grob logarithmisch) ----
+// Stufe 5 = 965: mit Rsense 0.81 Ohm (235 mA statt 250 mA) zusammen ca. -10 % Leistung.
+// Die Aus-Phase (56 us) ist zu kurz zum Messen -> Stufe 5 gilt als "unter Last" gemessen.
 static const uint8_t  NUM_LEVELS  = 5;
-static const uint16_t LEVELS[NUM_LEVELS] = { 30, 80, 200, 450, 1000 };
+static const uint16_t LEVELS[NUM_LEVELS] = { 30, 80, 200, 450, 965 };
 static const uint8_t  START_LEVEL = 2;          // Stufe beim ersten Einschalten (0..4)
 
 // ---- Taster-Timing [ms] ----
@@ -88,6 +93,11 @@ static const uint8_t  LOWBAT_MAX[LOWBAT_STEPS]      = {    3,    2,    0 };  // 
 static const uint16_t LOWBAT_RESET_MV[LOWBAT_STEPS] = { 3400, 3250, 3100 };
 static const uint16_t CRITBAT_MV        = 2800;  // abschalten (Zelle bis 2,8 V nutzbar)
 static const uint16_t BAT_FILTER_MS     = 2000;  // so lange muss die Schwelle unterschritten sein
+// Unter CRITBAT_MV (oder Stufe 5 unter Last unter LOAD_MIN_MV) wird NICHT sofort
+// abgeschaltet, sondern alle UV_STEP_MS eine Stufe runter, bis die Spannung reicht.
+// Erst wenn Stufe 1 auch nicht reicht -> nach BAT_FILTER_MS aus.
+static const uint16_t UV_STEP_MS        = 1000;
+static const uint16_t LOAD_MIN_MV       = 2700;  // VDD unter Last auf Stufe 5 (LM3410: VIN min. 2,7 V)
 
 // Akkuanzeige: Anzahl Blinker = 1 + Anzahl ueberschrittener Schwellen (1..6)
 // Bereich 3.0 V (leer) .. 4.2 V (voll):
@@ -246,11 +256,13 @@ static uint16_t adcRead(uint8_t muxpos) {
 // Waehrend die LED-PWM laeuft, zieht der Booster im PWM-Puls ~2 A aus dem Akku und
 // macht Rippel auf VDD -> Messung im Puls ist zu niedrig. Deshalb wird in der
 // Aus-Phase der PWM gemessen (kurz nach dem Abschalten, Akku hat sich erholt).
-// Auf voller Stufe (Dauer-high) gibt es keine Aus-Phase -> Lasteinbruch pauschal ausgleichen.
+// Auf Stufe 5 ist die Aus-Phase zu kurz -> Messung unter Last (vbatLoaded = true).
+// Den Einbruch rechnet monitorUpdate() mit dem tatsaechlich gemessenen Wert zurueck.
 static const uint16_t VBAT_SETTLE_TICKS = 60;    // ~100 us nach LED-aus warten (1 Tick = 1.6 us)
 static const uint16_t VBAT_WIN_TICKS    = 40;    // Startfenster fuer die Messung
 static const uint16_t VBAT_CONV_TICKS   = 120;   // ~190 us fuer 4 Samples
-static const uint16_t LOAD_SAG_MV       = 150;   // Zuschlag bei Messung unter Volllast
+
+static bool vbatLoaded = false;   // letzte Messung war unter Last (Stufe 5)
 
 static uint16_t readVbatMv() {
     ADC0.MUXPOS = ADC_MUXPOS_INTREF_gc;
@@ -271,13 +283,12 @@ static uint16_t readVbatMv() {
         ADC0.CTRLB = ADC_SAMPNUM_ACC16_gc;
     } else {
         acc = adcConvert();
-        sag = pwmOn;                            // Dauer-high -> unter Last gemessen
+        sag = pwmOn;                            // keine nutzbare Aus-Phase -> unter Last gemessen
     }
 
+    vbatLoaded = sag;
     if (acc == 0) return 0xFFFF;
-    uint16_t mv = (uint16_t)((VREF_MV * 1023UL * 16UL) / acc);
-    if (sag) mv += LOAD_SAG_MV;
-    return mv;
+    return (uint16_t)((VREF_MV * 1023UL * 16UL) / acc);
 }
 
 static int8_t ntcToCelsius(uint16_t adc) {
@@ -308,6 +319,20 @@ static uint16_t vbatMv    = 4000;   // gefiltert
 static int8_t   tempC     = 25;     // gefiltert
 static uint8_t  lowStage  = 0;      // Akku-Drossel: 0 = keine, 1..3 = Schritt (max. Stufe 4 / 3 / 1)
 static uint8_t  thermMax  = NUM_LEVELS - 1;
+static uint8_t  uvMax     = NUM_LEVELS - 1;  // Unterspannung: max. Stufe (bis zum Ausschalten)
+static bool     vbatFresh = false;  // naechste Akkumessung ungefiltert uebernehmen
+
+// Einbruch auf Stufe 5: wird jedes Mal gemessen, wenn Stufe 5 startet
+// (Spannung kurz vorher ohne Last minus Spannung nach SAG_SETTLE_MS unter Last).
+// Damit ist Kaelte / Innenwiderstand automatisch drin - ohne Temperatur-Annahme.
+static const uint16_t SAG_SETTLE_MS = 300;
+static const uint16_t SAG_MAX_MV    = 1000;
+static uint16_t sagMv;              // gemessener Einbruch
+static uint16_t sagRefMv;           // Akkuspannung ohne Last beim Start von Stufe 5
+static uint16_t fullOnT;            // Start von Stufe 5
+static bool     sagPending = false; // Einbruch noch nicht gemessen -> Last-Messungen verwerfen
+static bool     wasFull    = false;
+static uint16_t vloadMv    = 0xFFFF;  // VDD unter Last (nur Stufe 5, sonst 0xFFFF)
 static uint16_t lowSince, critSince;
 static uint16_t lastMeasT = 0;
 static uint16_t secT;               // 1-s-Raster fuer den Vollgas-Timer
@@ -347,7 +372,7 @@ static void releaseLowStage() {
 }
 
 static uint8_t maxLevel() {
-    uint8_t m = thermMax;
+    uint8_t m = thermMax < uvMax ? thermMax : uvMax;
     if (lowStage && LOWBAT_MAX[lowStage - 1] < m) m = LOWBAT_MAX[lowStage - 1];
     return m;
 }
@@ -392,6 +417,8 @@ static void turnOn(Mode m, uint16_t now) {
     }
     // Drossel-Schritt gleich passend zur Spannung setzen (nicht erst nach 2 s je Schritt)
     while (lowStage < LOWBAT_STEPS && vbatMv < LOWBAT_MV[lowStage]) lowStage++;
+    uvMax   = NUM_LEVELS - 1;           // Unterspannungs-Drossel neu probieren (z.B. wieder warm)
+    vloadMv = 0xFFFF;
     setMode(m, now);
     startBatteryDisplay(now);       // Akkustand auf der Taster-LED (Messung noch ohne Last)
 }
@@ -425,7 +452,8 @@ static void onClicksDone(uint8_t n, uint16_t now) {
     if (seqMode == MODE_ON) {
         if (n == 1) {
             if (level < maxLevel())  level++;       // heller
-            else if (lowStage)       startDoubleBlink(now);  // gesperrt wegen Akku -> Doppelblink
+            else if (lowStage || uvMax < NUM_LEVELS - 1)
+                                     startDoubleBlink(now);  // gesperrt wegen Akku -> Doppelblink
         }                                           // 2 und 3 Klicks: schon sofort erledigt
     } else if (seqMode == MODE_STROBE && n == 1) {
         setMode(MODE_ON, now);                      // Strobe -> normal
@@ -510,8 +538,26 @@ static void monitorUpdate(uint16_t now) {
         lastMeasT = now;
         measToggle = !measToggle;
         if (measToggle) {
-            uint16_t v = readVbatMv();
-            vbatMv = (uint16_t)(((uint32_t)vbatMv * 3 + v) / 4);
+            uint16_t v   = readVbatMv();
+            bool     use = true;
+            if (vbatLoaded) {                   // Stufe 5: unter Last gemessen
+                if (sagPending) {
+                    if (since(fullOnT, now) >= SAG_SETTLE_MS) {
+                        sagPending = false;     // Einbruch jetzt messen
+                        uint16_t s = sagRefMv > v ? sagRefMv - v : 0;
+                        sagMv = s < SAG_MAX_MV ? s : SAG_MAX_MV;
+                    } else {
+                        use = false;            // noch nicht eingeschwungen -> verwerfen
+                    }
+                }
+                if (use) { vloadMv = v; v += sagMv; }
+            } else {
+                vloadMv = 0xFFFF;
+            }
+            if (use) {
+                if (vbatFresh) { vbatMv = v; vbatFresh = false; }
+                else           vbatMv = (uint16_t)(((uint32_t)vbatMv * 3 + v) / 4);
+            }
         } else {
             int8_t t = readTempC();
             tempC = (int8_t)(((int16_t)tempC * 3 + t + 2) / 4);
@@ -543,8 +589,19 @@ static void monitorUpdate(uint16_t now) {
         } else {
             lowSince = now;
         }
-        // Akku leer -> aus
-        if (vbatMv < CRITBAT_MV) {
+        // Unterspannung: Stufe fuer Stufe runter, bis es reicht; erst auf Stufe 1 -> aus
+        uint8_t lim  = maxLevel();
+        uint8_t eff  = (mode == MODE_ON && level < lim) ? level : lim;
+        bool    crit = vbatMv < CRITBAT_MV;
+        if (eff > 0 && (crit || vloadMv < LOAD_MIN_MV)) {
+            if (since(critSince, now) >= UV_STEP_MS) {
+                uvMax     = eff - 1;
+                critSince = now;
+                vbatFresh = true;           // neue Stufe: naechste Messung direkt uebernehmen
+                vloadMv   = 0xFFFF;
+                startDoubleBlink(now);
+            }
+        } else if (crit && eff == 0) {
             if (since(critSince, now) >= BAT_FILTER_MS) {
                 setMode(MODE_OFF, now);
             }
@@ -623,6 +680,15 @@ static void outputUpdate(uint16_t now) {
         if (e >= 600) blinkActive = false;
         else          duty = ((e / 120) & 1) ? LEVELS[lvl] : 0;
     }
+
+    // Start von Stufe 5: Spannung ohne Last merken, Einbruch nach SAG_SETTLE_MS messen
+    bool full = duty >= LEVELS[NUM_LEVELS - 1];
+    if (full && !wasFull) {
+        sagRefMv   = vbatMv;
+        fullOnT    = now;
+        sagPending = true;
+    }
+    wasFull = full;
     setDuty(duty);
 
     // Taster-LED

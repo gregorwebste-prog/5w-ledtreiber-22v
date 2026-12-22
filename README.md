@@ -10,7 +10,7 @@ Bedienung über einen Taster mit eigener Taster-LED.
 
 | Baugruppe | Bauteil | Funktion |
 |---|---|---|
-| Akku | 1× Li-Ion, 3500 mAh | VCC_Batt (2,8 … 4,2 V) |
+| Akku | 1× Li-Ion 18650, EVE 3500 mAh | VCC_Batt (2,8 … 4,2 V) |
 | Akkuschutz | DW01A + FS8205A | Über-/Tiefentladung, Überstrom |
 | Laden | TP4056 über USB-C | 5 V → Akku, Status-LEDs D5 (grün) / D6 (rot) |
 | µC | ATtiny402 | VDD = VCC_Batt direkt |
@@ -26,7 +26,7 @@ Bedienung über einen Taster mit eigener Taster-LED.
 | U (Laden) | TP4056 | SOP-8 | Li-Ion-Lader 4,2 V, über USB-C |
 | U (Schutz) | DW01A + FS8205A | | Akkuschutz (Über-/Tiefentladung, Überstrom) |
 | LED | Hongli HL-LM002H384W-7B2C7 | COB 7s2p, 13,5 × 13,5 mm | ~22 V, max. 300 mA |
-| Rsense | 0,43 Ω + 0,33 Ω in Serie | = 0,76 Ω | → 250 mA LED-Strom (Schaltplan: 0,1 Ω) |
+| Rsense | 0,25 Ω + 0,56 Ω in Serie | = 0,81 Ω | → 235 mA LED-Strom (Schaltplan: 0,1 Ω; bis v1.7: 0,43 + 0,33 = 0,76 Ω) |
 | R8 | 100 kΩ | | NTC-Teiler nach VCC_Batt |
 | NTC | 100 kΩ | B = 3950 **angenommen** | auf GND-Pad neben LM3410 |
 | R9 / R10 | 100 kΩ / 100 kΩ | ab Platine 2 | Teiler USB-5 V → PA1 (USB-Erkennung); Akku wird intern gemessen |
@@ -53,9 +53,13 @@ Bedienung über einen Taster mit eigener Taster-LED.
 
 ### LED-Strom
 
-Rsense = 0,43 Ω + 0,33 Ω in Serie = **0,76 Ω** (statt 0,1 Ω laut Schaltplan)
+Rsense = 0,25 Ω + 0,56 Ω in Serie = **0,81 Ω** (statt 0,1 Ω laut Schaltplan)
 
-I_LED = V_FB / Rsense = 190 mV / 0,76 Ω ≈ **250 mA** → ca. 5,4 W an der COB (max. 300 mA erlaubt).
+I_LED = V_FB / Rsense = 190 mV / 0,81 Ω ≈ **235 mA** (max. 300 mA erlaubt).
+
+Stufe 5 läuft mit **96,5 % PWM**. Zusammen mit dem kleineren Strom ergibt das ca. **10 % weniger Leistung**
+als bis v1.7 (0,76 Ω → 250 mA, 100 %): 235/250 × ~0,99 (VF sinkt leicht) × 0,965 ≈ 0,90 → ca. 5,0 W statt 5,5 W an der COB.
+Genau nachmessen: Spannung über Rsense auf Stufe 5 → I = U / 0,81 Ω (V_FB des LM3410 hat ein paar % Toleranz).
 
 ### Akkuspannung
 
@@ -95,13 +99,13 @@ Die Umrechnung ADC → °C erfolgt über eine Tabelle (0 … 100 °C in 10-°C-S
 
 | Stufe | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|
-| PWM | 3 % | 8 % | 20 % | 45 % | 100 % |
+| PWM | 3 % | 8 % | 20 % | 45 % | 96,5 % |
 
 Startstufe beim ersten Einschalten nach Akkuwechsel: Stufe 3.
 
 ### Strobe
 
-30 ms an / 50 ms aus (≈ 12,5 Hz), mit der höchsten erlaubten Stufe: normal 100 %, bei schwachem Akku dieselben Drosselstufen wie im Normalbetrieb (3,3 V → 45 %, 3,15 V → 20 %, 3,0 V → 3 %).
+30 ms an / 50 ms aus (≈ 12,5 Hz), mit der höchsten erlaubten Stufe: normal 96,5 %, bei schwachem Akku dieselben Drosselstufen wie im Normalbetrieb (3,3 V → 45 %, 3,15 V → 20 %, 3,0 V → 3 %).
 
 ---
 
@@ -119,7 +123,17 @@ danach wieder Temperaturanzeige. Die Blitzer sind deutlich kürzer an als aus �
 Bei eingeschaltetem Licht wird der Akku nur in der **Aus-Phase der PWM** gemessen (~100 µs nach dem
 Abschalten der LED). Im PWM-Puls zieht der Booster ~2 A und macht Rippel auf VDD – eine Messung dort
 wäre 0,2 – 0,3 V zu niedrig und hat in der ersten Version fälschlich die Drosselung ausgelöst.
-Auf Stufe 5 (Dauer-high) gibt es keine Aus-Phase → pauschaler Zuschlag `LOAD_SAG_MV` = 150 mV (geschätzt).
+Auf Stufe 5 ist die Aus-Phase (56 µs) zu kurz → Messung unter Last. Der Einbruch wird **jedes Mal gemessen, wenn Stufe 5 startet**:
+Spannung kurz vorher (ohne Last bzw. in der PWM-Pause) minus Spannung 300 ms nach dem Start. Dieser Wert wird danach auf jede
+Messung unter Last aufgeschlagen. So sind Innenwiderstand, Kabel und **Kälte** automatisch drin – ohne Temperatur-Annahme
+(der NTC sitzt am Treiber und ist nach dem Betrieb noch warm, taugt also nicht als Akkutemperatur).
+
+Gemessen (EVE 3500 mAh, Zimmertemperatur, 1,6 A Entladung): 3,42 V → 3,26 V am Kabelende = 160 mV ≈ **100 mΩ**
+(davon ca. 30 mV Minus- und 20 mV Plusleitung). Auf Stufe 5 (~2,1 A) also ≈ 0,2 V, in der Kälte deutlich mehr.
+
+**Warum nur Stufe 5 korrigiert wird:** Auf Stufe 1–4 wird in der PWM-Pause gemessen, also fast ohne Last.
+Im PWM-Puls zieht der Booster auf **jeder** Stufe den vollen Strom (~2 A) – der Einbruch im Puls ist überall gleich groß,
+eine kleinere Stufe senkt nur den Mittelwert.
 
 ### Temperatur (während das Licht an ist)
 
@@ -163,7 +177,10 @@ USB erkannt ab 4,0 V, weg unter 3,0 V.
 | Drosselung aktiv und Einschalten | Haupt-LED Doppelblink als Erinnerung |
 | Akku ≥ **3,1 V** / **3,25 V** / **3,4 V** im ausgeschalteten Zustand (ohne Last) | jeweils ein Drosselschritt fällt weg (ab 3,4 V ganz aufgehoben) |
 | Hochschalten über die erlaubte Stufe (Akku-Drosselung) | Haupt-LED Doppelblink, Stufe bleibt |
-| Akku < **2,8 V** für 2 s | Licht aus |
+| Akku < **2,8 V** | **jede Sekunde 1 Stufe runter** (mit Doppelblink), bis die Spannung reicht – dann bleibt die Stufe |
+| Stufe 5: Spannung **unter Last < 2,7 V** (Kälte, LM3410 VIN min.) | ebenso Stufe für Stufe runter |
+| Akku < **2,8 V** auf Stufe 1 für 2 s | Licht aus |
+| Einschalten nach Unterspannungs-Drossel | wieder mit der gemerkten Stufe probieren (z. B. wieder warm) |
 | Einschalten bei Akku < **2,8 V** (Ruhespannung) | Lampe bleibt aus, Taster-LED zeigt 1 Blinker (leer) |
 | Einschalten bei schwachem Akku | passender Drosselschritt wird **sofort** gesetzt (nicht erst nach je 2 s) |
 | Platine ≥ **70 °C** | max. Stufe 3 (Freigabe unter 65 °C) |
@@ -203,7 +220,7 @@ Ruhestrom ca. 25–30 µA, hauptsächlich der NTC-Teiler (R8 + NTC ≈ 20 µA) u
 
 | Konstante | Wert | Bedeutung |
 |---|---|---|
-| `LEVELS[]` | 30, 80, 200, 450, 1000 | Helligkeitsstufen in Promille |
+| `LEVELS[]` | 30, 80, 200, 450, 965 | Helligkeitsstufen in Promille |
 | `START_LEVEL` | 2 | Startstufe (Index 0..4) |
 | `CLICK_MAX_MS` | 400 | max. Dauer eines Klicks |
 | `LONG_MS` | 2000 | ab hier Akkustand |
@@ -213,7 +230,10 @@ Ruhestrom ca. 25–30 µA, hauptsächlich der NTC-Teiler (R8 + NTC ≈ 20 µA) u
 | `VREF_MV` | 1100 | interne Referenz – **zum Kalibrieren** |
 | `LOWBAT_MV[]` / `LOWBAT_MAX[]` | 3300, 3150, 3000 / 3, 2, 0 | Drosselschritte: Schwelle → max. Stufe (Index → Stufe 4, 3, 1) |
 | `LOWBAT_RESET_MV[]` | 3400, 3250, 3100 | Drosselschritt fällt im Aus-Zustand wieder weg |
-| `CRITBAT_MV` | 2800 | Abschaltung |
+| `CRITBAT_MV` | 2800 | darunter Stufe für Stufe runter, auf Stufe 1 Abschaltung |
+| `UV_STEP_MS` | 1000 | Zeit pro Stufe beim Runterschalten wegen Unterspannung |
+| `LOAD_MIN_MV` | 2700 | min. Spannung unter Last auf Stufe 5 |
+| `SAG_SETTLE_MS` / `SAG_MAX_MV` | 300 / 1000 | Einbruch-Messung auf Stufe 5: Wartezeit / Obergrenze |
 | `BATT_STEPS_MV[]` | 3300 … 4000 | Schwellen der Akkuanzeige |
 | `NTC_TAB[]` | | ADC-Werte für 0 … 100 °C (B = 3950) |
 | `THERM_WARN_C` / `THERM_HOT_C` | 70 / 80 | thermische Drosselung |
@@ -252,7 +272,7 @@ Programmiert wird über **UPDI** (Pin 6 / PA0, Stecker „Prog“) mit einem Ser
 (CP210x USB-UART, TX/RX über Diode/Widerstand auf UPDI). Upload: `pio run -t upload`.
 Falls der Adapter eine andere COM-Nummer bekommt, `upload_port` anpassen.
 
-Speicherbedarf: ca. 3,3 kB von 4 kB Flash, 55 Byte RAM.
+Speicherbedarf: ca. 3,7 kB von 4 kB Flash, 67 Byte RAM.
 
 ---
 
@@ -289,5 +309,6 @@ Speicherbedarf: ca. 3,3 kB von 4 kB Flash, 55 Byte RAM.
 | `v1.5` | Kein Einschalten unter 2,8 V (nur 1 Blinker), Drosselschritt beim Einschalten sofort passend |
 | `v1.6` | Platine 2: USB-Erkennung über Teiler an PA1, Taster-LED zeigt beim Laden den Akkustand (TP4056 rot/grün für lädt/fertig) |
 | `v1.7` | Im Normalbetrieb: Doppelklick sofort aus, 3. Klick gleich hinterher wieder ein in Strobe |
+| `v1.8` | Rsense 0,81 Ω + Stufe 5 = 96,5 % (−10 % Leistung); Unterspannung: Stufe für Stufe runter statt sofort aus; Lasteinbruch auf Stufe 5 wird gemessen statt geschätzt (Kälte) |
 
 Zurück auf eine Version: `git checkout v1.0` (danach `pio run -t upload`), zurück zum neuesten Stand: `git checkout main`.
