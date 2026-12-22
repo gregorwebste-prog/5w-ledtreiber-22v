@@ -36,6 +36,7 @@ Bedienung über einen Taster mit eigener Taster-LED.
 | D5 / D6 | LED grün / rot | | Ladestatus TP4056: grün = fertig, rot = lädt (nicht am µC) |
 | L1 | Speicherdrossel | Sättigungsstrom ≥ 2,5 A nötig | |
 | C7 / C10 | Ausgangskondensatoren | ≥ 35 V nötig | |
+| C (VCC_Batt) | 3 × 4,7 µF Keramik, 10 V | 2 vor dem LM3410, 1 am ATtiny | einzige Kondensatoren auf der Akkuleitung, kein Elko (siehe Hinweise) |
 | Akku | Li-Ion 18650 o. ä. | 3500 mAh | nutzbar bis 2,8 V (Bereich 3,0–2,8 V nur Stufe 1, ca. 20 mAh) |
 
 ### Pinbelegung ATtiny402
@@ -340,6 +341,13 @@ Speicherbedarf: 4003 von 4096 Byte Flash (**nur noch ~100 Byte frei!**), 74 Byte
    (Keramik verliert bei DC-Bias viel Kapazität).
 3. **Spule L1:** Sättigungsstrom ≥ 2,5 A (Spitzenstrom bei leerem Akku > 2 A).
 4. **Eingangsstrom:** gemessen ca. **2,3 A bei 3,5 V auf Stufe 5** (inkl. Verlust am Amperemeter) → Wirkungsgrad ca. 70 %. Spitzenstrom im Schalter ca. 2,5–2,8 A, Stromgrenze LM3410 min. 2,1 / typ. 2,7 A → an der Grenze; bei niedriger Akkuspannung kann die LED auf Stufe 5 etwas dunkler werden (harmlos). Prüfen: Spannung über Rsense soll 190 mV sein.
+4b. **Eingangskondensatoren:** nur 3 × 4,7 µF Keramik (10 V) auf VCC_Batt, bei 3–4 V DC-Bias effektiv ca. 6–9 µF.
+   Für den Regler selbst reicht das (Schaltfrequenz-Rippel nur ein paar 10 mV). Die PWM-Pulse (~2 A, 625 Hz) kommen aber direkt aus dem Akku
+   über das Kabel. Kabelinduktivität (~0,5–1 µH) + reine Keramik ergibt einen kaum gedämpften Schwingkreis (~60 kHz, Z ≈ 0,4 Ω):
+   bei jeder PWM-Flanke Einbrüche / Spitzen bis zu einigen 100 mV, **beim Anstecken des Akkus** im schlimmsten Fall fast die doppelte Akkuspannung
+   (ATtiny abs. max. 6 V). Die Spannungsmessung ist davon nicht betroffen (100 µs nach der Flanke, Vergleich mit Multimeter stimmt).
+   **Empfehlung:** 1 Elko **100–220 µF, ≥ 10 V** (Aluminium, kein Tantal, keine Ultra-Low-ESR-Polymer) direkt an den Akkupads bzw. vor dem LM3410.
+   Dessen ESR (~0,1–0,3 Ω) dämpft die Schwingung. Prüfen mit Oszi: VCC_Batt beim Akku-Anstecken und an den PWM-Flanken (Stufe 4).
 5. **COB-Temperatur wird nicht gemessen:** ausreichende Kühlung nötig (Ts max. 85 °C).
 6. **NTC-B-Wert** (3950) ist angenommen – bei anderem NTC `NTC_TAB[]` neu berechnen:
    `R = 100k · exp(B · (1/T − 1/298,15))`, `ADC = 1023 · R / (R + 100k)`.
