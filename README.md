@@ -265,7 +265,7 @@ Ruhestrom ca. 25–30 µA, hauptsächlich der NTC-Teiler (R8 + NTC ≈ 20 µA) u
 | `MULTICLICK_GAP_MS` | 350 | Pause zwischen Klicks |
 | `FULL_TIMEOUT_S` | 900 | Vollgas-Timer (15 min) |
 | `STROBE_ON_MS` / `STROBE_OFF_MS` | 30 / 50 | Strobe-Timing |
-| `VREF_MV` | 1100 | interne Referenz – **zum Kalibrieren** |
+| `VREF_MV` | 1094 | interne Referenz – kalibriert (Platine 2: Anzeige 3,48 V bei echt 3,46 V an VDD) |
 | `LOWBAT_MV[]` / `LOWBAT_MAX[]` | 3300, 3150, 3000 / 3, 2, 0 | Drosselschritte: Schwelle → max. Stufe (Index → Stufe 4, 3, 1) |
 | `LOWBAT_RESET_MV[]` | 3400, 3250, 3100 | Drosselschritt fällt im Aus-Zustand wieder weg |
 | `CRITBAT_MV` | 2800 | darunter Stufe für Stufe runter, auf Stufe 1 Abschaltung |

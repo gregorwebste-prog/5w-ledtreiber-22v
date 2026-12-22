@@ -100,7 +100,7 @@ static const uint16_t STROBE_OFF_MS = 50;
 // ---- Akku [mV] ----
 // Interne Referenz 1.1 V (Toleranz ein paar %). Wenn der angezeigte Wert nicht
 // stimmt: VREF_MV = 1100 * U_echt / U_gemessen anpassen.
-static const uint32_t VREF_MV          = 1100;
+static const uint32_t VREF_MV          = 1094;  // kalibriert 2026-12-22: Anzeige 3,48 V, echt 3,46 V
 // Drosselung in Schritten (jeder Schritt mit Doppelblink der Haupt-LED).
 // Schritt i wird aktiv, wenn der Akku 2 s unter LOWBAT_MV[i] liegt -> max. Stufe LOWBAT_MAX[i].
 // Drossel aufheben: nur im Aus-Zustand (ohne Last), ab LOWBAT_RESET_MV[i] faellt

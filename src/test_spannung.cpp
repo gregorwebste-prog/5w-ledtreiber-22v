@@ -29,7 +29,7 @@
 #define PWM_bm   PIN7_bm
 #define TLED_bm  PIN3_bm
 
-static const uint32_t VREF_MV  = 1100;   // wie in main.cpp
+static const uint32_t VREF_MV  = 1094;   // wie in main.cpp (kalibriert)
 static const uint16_t PWM_TOP  = 999;    // 625 Hz
 static const uint16_t LED_DUTY = 30;     // 3 %
 static const uint16_t MIN_MV   = 2900;
