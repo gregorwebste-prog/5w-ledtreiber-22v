@@ -35,7 +35,7 @@ Bedienung über einen Taster mit eigener Taster-LED.
 | D4 | LED | | Taster-LED an PA3 |
 | D5 / D6 | LED grün / rot | | Ladestatus TP4056: grün = fertig, rot = lädt (nicht am µC) |
 | L1 | Speicherdrossel | Sättigungsstrom ≥ 2,5 A nötig | |
-| C7 / C10 | Ausgangskondensatoren | ≥ 35 V nötig | |
+| C_out | Ausgangskondensator | 1 × 2,2 µF Keramik, 50 V | nach der Diode: LED+ (VOUT) → GND direkt (nicht über Rsense) – Standard-Anordnung laut Datenblatt |
 | C (VCC_Batt) | 3 × 4,7 µF Keramik, 10 V | 2 vor dem LM3410, 1 am ATtiny | einzige Kondensatoren auf der Akkuleitung, kein Elko (siehe Hinweise) |
 | Akku | Li-Ion 18650 o. ä. | 3500 mAh | nutzbar bis 2,8 V (Bereich 3,0–2,8 V nur Stufe 1, ca. 20 mAh) |
 
@@ -337,8 +337,11 @@ Speicherbedarf: 4003 von 4096 Byte Flash (**nur noch ~100 Byte frei!**), 74 Byte
    **Vor dem ersten Einschalten eines neuen Treibers:** Durchgang FB-Pin → Rsense-Oberkante messen (≈ 0 Ω bzw. R_F),
    beim ersten Einschalten Spannung an FB messen (≈ 190 mV, wenn die LED leuchtet), Ausgangsspannung im Blick behalten.
    Mit Z-Diode direkt am FB-Pin ist auch ein abgerissener FB-Pfad abgesichert (Zenerstrom zieht FB hoch → Regler stoppt).
-2. **Ausgangskondensatoren C7/C10** müssen mindestens **35 V** Spannungsfestigkeit haben
-   (Keramik verliert bei DC-Bias viel Kapazität).
+2. **Ausgangskondensator:** 1 × 2,2 µF / 50 V Keramik von VOUT (LED+, nach der Diode) direkt nach GND – richtig so (Standard-Boost).
+   Bei ~22 V DC-Bias bleibt je nach Baugröße nur ca. 0,7 – 1,2 µF übrig (0805 eher wenig, 1206 besser). Rechnerisch ca. 0,1 V Rippel bei 1,6 MHz,
+   das sind nur ca. 10 mA (≈ 5 %) Rippel im LED-Strom – unkritisch. Kleiner C_out ist fürs PWM-Dimmen sogar günstig (LED geht sauber aus).
+   Wichtig ist eine **kurze Schleife Diode → C_out → GND → GND des LM3410** (sonst Spannungsspitzen am SW-Pin).
+   Ohne LED lädt sich C_out ungebremst auf → siehe Punkt 1 (Z-Diode).
 3. **Spule L1:** Sättigungsstrom ≥ 2,5 A (Spitzenstrom bei leerem Akku > 2 A).
 4. **Eingangsstrom:** gemessen ca. **2,3 A bei 3,5 V auf Stufe 5** (inkl. Verlust am Amperemeter) → Wirkungsgrad ca. 70 %. Spitzenstrom im Schalter ca. 2,5–2,8 A, Stromgrenze LM3410 min. 2,1 / typ. 2,7 A → an der Grenze; bei niedriger Akkuspannung kann die LED auf Stufe 5 etwas dunkler werden (harmlos). Prüfen: Spannung über Rsense soll 190 mV sein.
 4b. **Eingangskondensatoren:** nur 3 × 4,7 µF Keramik (10 V) auf VCC_Batt, bei 3–4 V DC-Bias effektiv ca. 6–9 µF.
