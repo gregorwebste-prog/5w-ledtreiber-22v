@@ -82,15 +82,45 @@ Die Umrechnung ADC → °C erfolgt über eine Tabelle (0 … 100 °C in 10-°C-S
 
 ## Bedienung
 
+Es gibt **zwei Programme**: **1 „Normal“** (5 Stufen, Strobe) und **2 „Einfach“** (1 Klick ein/aus, 3 Stufen).
+Das gewählte Programm wird im EEPROM gespeichert und bleibt auch ohne Akku erhalten.
+Nach dem Flashen ist das EEPROM leer → Programm 1.
+
+### Programm wechseln (nur im Aus-Zustand)
+
+1. Taster **5 s gedrückt halten**, bis die Taster-LED **dauerhaft leuchtet**
+2. loslassen
+3. innerhalb von 3 s **dreimal schnell klicken**
+4. Die Taster-LED blinkt **1×** (jetzt Normal) oder **2×** (jetzt Einfach)
+
+Wird nicht innerhalb von 3 s dreimal geklickt, geht die LED aus und es bleibt alles, wie es war.
+
+### Programm 1 „Normal“
+
 | Eingabe | Aus | An (normal) | Strobe |
 |---|---|---|---|
 | **Doppelklick** | beim 2. Klick sofort ein – immer normal, letzte Stufe | beim 2. Klick sofort aus | beim 2. Klick sofort aus |
 | **3-fach-Klick** | beim 2. Klick ein, beim 3. Klick direkt Strobe | beim 2. Klick aus, beim 3. Klick wieder ein in Strobe | aus, 3. Klick wird ignoriert |
 | **kurzer Klick** (< 0,4 s) | nichts | heller | zurück auf normal |
-| **mittlerer Druck** (0,4 – 2 s) | nichts | dunkler | zurück auf normal |
-| **ganz lang** (≥ 2 s) | Akkustand | Akkustand | Akkustand |
+| **halten** (≥ 0,4 s) | nichts (5 s: Programmwechsel) | **dunkler, alle 0,7 s eine Stufe**, ohne loszulassen | zurück auf normal |
 
-- **Beim Einschalten** wird automatisch der Akkustand auf der Taster-LED angezeigt.
+### Programm 2 „Einfach“
+
+| Eingabe | Aus | An |
+|---|---|---|
+| **Klick** | sofort ein, **immer auf Standard** | sofort aus |
+| **halten** (≥ 0,4 s) | nichts (5 s: Programmwechsel) | nächste Stufe im Kreis, alle 0,7 s weiter, solange gedrückt |
+
+| Stufe | Klein | **Standard** | Max |
+|---|---|---|---|
+| PWM | 20 % (= Stufe 3) | 45 % (= Stufe 4) | 96,5 % (= Stufe 5) |
+
+Reihenfolge beim Halten: Standard → Max → Klein → Standard … Kein Strobe.
+Akkuanzeige beim Einschalten, Temperaturanzeige und alle Schutzfunktionen wie in Programm 1.
+
+### Allgemein
+
+- **Beim Einschalten** wird automatisch der Akkustand auf der Taster-LED angezeigt. (Eine eigene Akkuanzeige per langem Druck gibt es seit v1.9 nicht mehr.)
 - **Die Helligkeitsstufe wird gemerkt** (solange der Akku drin ist – der µC schläft nur).
 - Strobe wird nicht gemerkt: Einschalten per Doppelklick startet immer im normalen Licht.
 - Alle Aktionen beim Doppel- und Dreifachklick wirken **sofort beim jeweiligen Klick** – kein Warten.
@@ -161,7 +191,11 @@ USB erkannt ab 4,0 V, weg unter 3,0 V.
 
 - Die blaue Anzeige geht aus, wenn der Akku voll ist (≥ 4,05 V und 20 min kein Anstieg mehr) – dann zeigt die grüne LED „fertig“.
 - Wird die Lampe beim Laden eingeschaltet, zeigt die Taster-LED wie gewohnt die Temperatur; nach dem Ausschalten startet die Ladeanzeige wieder.
-- Der Akkustand beim Laden ist etwas zu hoch (Ladestrom × Innenwiderstand wird mitgemessen).
+- Beim Laden ist die gemessene Spannung um Ladestrom × Widerstand zu hoch (Zelle, Kabel, Schutz-FETs).
+  Für die Anzeige wird deshalb `CHG_COMP_MV` = 1 A × 150 mΩ = **150 mV abgezogen**
+  (100 mΩ Zelle + Kabel gemessen, ~50 mΩ Schutz-FETs/Platine geschätzt, Ladestrom 1 A **angenommen** – R_PROG am TP4056 prüfen:
+  1,2 kΩ → 1 A, 2 kΩ → 580 mA, 10 kΩ → 130 mA). Am Ende (CV-Phase) sinkt der Strom, da steht die Anzeige aber schon auf 6.
+  Die Voll-Erkennung (4,05 V + 20 min kein Anstieg) nutzt weiter die ungekürzte Spannung.
 - Während der Ladeanzeige schläft der ATtiny nicht (≈ 1–2 mA, kommt vom Ladegerät).
 
 
@@ -176,15 +210,16 @@ USB erkannt ab 4,0 V, weg unter 3,0 V.
 | Akku < **3,0 V** für 2 s | Drosselung auf max. **Stufe 1** + **Haupt-LED Doppelblink** |
 | Drosselung aktiv und Einschalten | Haupt-LED Doppelblink als Erinnerung |
 | Akku ≥ **3,1 V** / **3,25 V** / **3,4 V** im ausgeschalteten Zustand (ohne Last) | jeweils ein Drosselschritt fällt weg (ab 3,4 V ganz aufgehoben) |
-| Hochschalten über die erlaubte Stufe (Akku-Drosselung) | Haupt-LED Doppelblink, Stufe bleibt |
+| Hochschalten über die erlaubte Stufe (Akku- oder Hitze-Drosselung) | Haupt-LED Doppelblink, Stufe bleibt |
 | Akku < **2,8 V** | **jede Sekunde 1 Stufe runter** (mit Doppelblink), bis die Spannung reicht – dann bleibt die Stufe |
 | Stufe 5: Spannung **unter Last < 2,7 V** (Kälte, LM3410 VIN min.) | ebenso Stufe für Stufe runter |
 | Akku < **2,8 V** auf Stufe 1 für 2 s | Licht aus |
 | Einschalten nach Unterspannungs-Drossel | wieder mit der gemerkten Stufe probieren (z. B. wieder warm) |
 | Einschalten bei Akku < **2,8 V** (Ruhespannung) | Lampe bleibt aus, Taster-LED zeigt 1 Blinker (leer) |
 | Einschalten bei schwachem Akku | passender Drosselschritt wird **sofort** gesetzt (nicht erst nach je 2 s) |
-| Platine ≥ **70 °C** | max. Stufe 3 (Freigabe unter 65 °C) |
-| Platine ≥ **80 °C** | max. Stufe 1 (Freigabe unter 75 °C → Stufe 3) |
+| Platine ≥ **70 °C** | **runter auf Stufe 4** (Einfach: Max → Standard), Stufe 5 gesperrt bis unter 65 °C |
+| Platine ≥ **80 °C** | **runter auf Stufe 3** (Einfach: → Klein), Stufe 4 gesperrt bis unter 75 °C |
+| nach dem Abkühlen | Lampe bleibt auf der niedrigeren Stufe – **wieder hoch nur von Hand** (kein ständiges Hin- und Herspringen) |
 | **15 min** ununterbrochen auf Stufe 5 | automatisch 1 Stufe runter, manuell wieder hochschaltbar (Timer startet neu) |
 
 **Warum die Drosselung erst bei 3,4 V und nur im Aus-Zustand aufgehoben wird:**
@@ -222,8 +257,11 @@ Ruhestrom ca. 25–30 µA, hauptsächlich der NTC-Teiler (R8 + NTC ≈ 20 µA) u
 |---|---|---|
 | `LEVELS[]` | 30, 80, 200, 450, 965 | Helligkeitsstufen in Promille |
 | `START_LEVEL` | 2 | Startstufe (Index 0..4) |
-| `CLICK_MAX_MS` | 400 | max. Dauer eines Klicks |
-| `LONG_MS` | 2000 | ab hier Akkustand |
+| `CLICK_MAX_MS` | 400 | max. Dauer eines Klicks, länger = halten |
+| `HOLD_REPEAT_MS` | 700 | beim Halten alle 0,7 s eine Stufe |
+| `PROG_HOLD_MS` / `PROG_ARM_MS` | 5000 / 3000 | Programmwechsel: so lange halten / Zeit für die 3 Klicks |
+| `SIMPLE_LOW` / `SIMPLE_STD` | 2 / 3 | Programm Einfach: Stufen-Index Klein / Standard (Max = 4) |
+| `CHG_I_MA` / `BAT_R_MOHM` | 1000 / 150 | Ladestrom / Widerstand für die Korrektur der Ladeanzeige |
 | `MULTICLICK_GAP_MS` | 350 | Pause zwischen Klicks |
 | `FULL_TIMEOUT_S` | 900 | Vollgas-Timer (15 min) |
 | `STROBE_ON_MS` / `STROBE_OFF_MS` | 30 / 50 | Strobe-Timing |
@@ -236,7 +274,7 @@ Ruhestrom ca. 25–30 µA, hauptsächlich der NTC-Teiler (R8 + NTC ≈ 20 µA) u
 | `SAG_SETTLE_MS` / `SAG_MAX_MV` | 300 / 1000 | Einbruch-Messung auf Stufe 5: Wartezeit / Obergrenze |
 | `BATT_STEPS_MV[]` | 3300 … 4000 | Schwellen der Akkuanzeige |
 | `NTC_TAB[]` | | ADC-Werte für 0 … 100 °C (B = 3950) |
-| `THERM_WARN_C` / `THERM_HOT_C` | 70 / 80 | thermische Drosselung |
+| `THERM_WARN_C` / `THERM_HOT_C` | 70 / 80 | thermische Drosselung (→ Stufe 4 / Stufe 3) |
 | `TEMP_BLINK_PERIOD[]` | 1600, 800, 400, 150 | Blinkperioden Temperaturanzeige |
 | `USB_ON_MV` / `USB_OFF_MV` | 4000 / 3000 | USB-Erkennung an PA1 |
 | `CHG_FULL_MIN_MV` / `CHG_FLAT_S` | 4050 / 1200 | „voll“: ab 4,05 V und 20 min kein Anstieg |
@@ -272,7 +310,7 @@ Programmiert wird über **UPDI** (Pin 6 / PA0, Stecker „Prog“) mit einem Ser
 (CP210x USB-UART, TX/RX über Diode/Widerstand auf UPDI). Upload: `pio run -t upload`.
 Falls der Adapter eine andere COM-Nummer bekommt, `upload_port` anpassen.
 
-Speicherbedarf: ca. 3,7 kB von 4 kB Flash, 67 Byte RAM.
+Speicherbedarf: 3987 von 4096 Byte Flash (**nur noch ~100 Byte frei!**), 74 Byte RAM.
 
 ---
 
@@ -310,5 +348,6 @@ Speicherbedarf: ca. 3,7 kB von 4 kB Flash, 67 Byte RAM.
 | `v1.6` | Platine 2: USB-Erkennung über Teiler an PA1, Taster-LED zeigt beim Laden den Akkustand (TP4056 rot/grün für lädt/fertig) |
 | `v1.7` | Im Normalbetrieb: Doppelklick sofort aus, 3. Klick gleich hinterher wieder ein in Strobe |
 | `v1.8` | Rsense 0,81 Ω + Stufe 5 = 96,5 % (−10 % Leistung); Unterspannung: Stufe für Stufe runter statt sofort aus; Lasteinbruch auf Stufe 5 wird gemessen statt geschätzt (Kälte) |
+| `v1.9` | Zwei Programme (Normal / Einfach, Wechsel per 5 s halten + 3 Klicks, im EEPROM); Halten = dunkler mit Wiederholung, Akkuanzeige per langem Druck entfernt; Hitze-Drosselung setzt die Stufe dauerhaft runter (70 °C → 4, 80 °C → 3); Ladeanzeige korrigiert um Ladestrom × Widerstand |
 
 Zurück auf eine Version: `git checkout v1.0` (danach `pio run -t upload`), zurück zum neuesten Stand: `git checkout main`.

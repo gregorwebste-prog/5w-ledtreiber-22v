@@ -14,7 +14,9 @@
  *              (COB max. 300 mA -> passt). Stufe 5 = 96.5 % PWM -> zusammen
  *              ca. 10 % weniger Leistung als die alte Version (250 mA, 100 %).
  *
- * Bedienung:
+ * Zwei Programme (gespeichert im EEPROM):
+ *
+ * PROGRAMM 1 "Normal":
  *   AUS:
  *     Doppelklick        : beim 2. Klick sofort ein, immer normal, mit letzter Stufe
  *     Dreifachklick      : beim 2. Klick ein, beim 3. Klick direkt Strobe
@@ -22,13 +24,22 @@
  *     Doppelklick        : beim 2. Klick sofort aus
  *     Dreifachklick      : beim 2. Klick aus, beim 3. Klick wieder ein in Strobe
  *     kurzer Klick       : heller   (5 Stufen)
- *     mittellanger Druck : dunkler  (0.4 s .. 2 s)
+ *     halten             : dunkler, alle 0.7 s eine Stufe, ohne loszulassen
  *     15 min auf voller Stufe -> automatisch 1 Stufe runter (manuell wieder hoch moeglich)
  *   STROBE:
  *     Doppelklick        : beim 2. Klick sofort aus, ein 3. Klick wird ignoriert
- *     Klick / mittellanger Druck : zurueck auf Dauerlicht
- *   immer:
- *     ganz langer Druck  : Akkustand auf der Taster-LED (>= 2 s, 1..6 Blinker, 6 = voll)
+ *     Klick / halten     : zurueck auf Dauerlicht
+ *
+ * PROGRAMM 2 "Einfach":
+ *     Klick              : ein / aus (sofort), Einschalten immer auf "Standard"
+ *     halten             : 3 Stufen im Kreis (Standard -> Max -> Klein -> Standard ...),
+ *                          alle 0.7 s eine Stufe, solange gedrueckt.  Kein Strobe.
+ *     Stufen: Klein = 20 %, Standard = 45 % (wie Stufe 4), Max = Stufe 5
+ *
+ * PROGRAMMWECHSEL (nur im Aus-Zustand):
+ *     5 s halten, bis die Taster-LED dauerhaft leuchtet -> loslassen ->
+ *     innerhalb 3 s dreimal schnell klicken -> Taster-LED blinkt 1x (Normal) bzw. 2x (Einfach)
+ *
  *   Beim Einschalten wird der Akkustand automatisch auf der Taster-LED angezeigt.
  *
  * Schutz:
@@ -37,7 +48,8 @@
  *                                erst auf Stufe 1 (2 s lang) -> Licht aus
  *   Stufe 5 unter Last < 2.7 V -> ebenso Stufe fuer Stufe runter (Kaelte)
  *   Temperatur               -> Taster-LED blinkt umso schneller je heisser,
- *                               ab 70 C / 80 C wird zusaetzlich gedrosselt
+ *                               ab 70 C runter auf Stufe 4, ab 80 C auf Stufe 3;
+ *                               wieder hoch nur von Hand (gesperrt bis abgekuehlt)
  *
  * Wenn aus: Power-Down-Sleep, Aufwachen per Pin-Interrupt am Taster.
  */
@@ -45,6 +57,7 @@
 #include <Arduino.h>
 #include <avr/sleep.h>
 #include <util/atomic.h>
+#include <EEPROM.h>
 
 // ============================================================================
 //  Konfiguration
@@ -65,11 +78,17 @@ static const uint8_t  NUM_LEVELS  = 5;
 static const uint16_t LEVELS[NUM_LEVELS] = { 30, 80, 200, 450, 965 };
 static const uint8_t  START_LEVEL = 2;          // Stufe beim ersten Einschalten (0..4)
 
+// Programm 2 "Einfach": nur die Stufen-Indizes 2, 3, 4 (20 %, 45 %, Max)
+static const uint8_t  SIMPLE_LOW  = 2;
+static const uint8_t  SIMPLE_STD  = 3;          // Einschalten immer hier
+
 // ---- Taster-Timing [ms] ----
 static const uint16_t DEBOUNCE_MS       = 25;
-static const uint16_t CLICK_MAX_MS      = 400;   // kuerzer = Klick
-static const uint16_t LONG_MS           = 2000;  // ab hier = Akkustand; dazwischen = dunkler
+static const uint16_t CLICK_MAX_MS      = 400;   // kuerzer = Klick, laenger = halten
+static const uint16_t HOLD_REPEAT_MS    = 700;   // beim Halten alle 0.7 s eine Stufe
 static const uint16_t MULTICLICK_GAP_MS = 350;   // Pause, nach der ein Klick-Paket ausgewertet wird
+static const uint16_t PROG_HOLD_MS      = 5000;  // Programmwechsel: im Aus-Zustand so lange halten ...
+static const uint16_t PROG_ARM_MS       = 3000;  // ... dann innerhalb dieser Zeit 3x klicken
 
 // ---- Sicherheit: nach so vielen Sekunden auf voller Stufe 1 Stufe runter ----
 static const uint16_t FULL_TIMEOUT_S = 15 * 60;
@@ -113,8 +132,11 @@ static const uint16_t NTC_TAB[11] = { 788, 684, 569, 456, 354, 270, 204, 153, 11
 // Der NTC sitzt auf dem GND-Pad direkt neben dem LM3410, misst also die Platine beim
 // Treiber. Der Chip selbst ist bei ~0.5 W Verlust und ~60 K/W rund 30 K waermer
 // -> bei 80 C Platine ca. 110 C Sperrschicht (max. 125 C). Die COB wird NICHT gemessen.
-static const int8_t THERM_WARN_C  = 70;  // ab hier max. Stufe 3 (Index 2)
-static const int8_t THERM_HOT_C   = 80;  // ab hier max. Stufe 1 (Index 0)
+// Beim Drosseln wird die eingestellte Stufe selbst runtergesetzt -> nach dem Abkuehlen
+// springt die Lampe NICHT von selbst zurueck, man muss wieder hochschalten (gesperrt,
+// solange es zu heiss ist: Freigabe erst THERM_HYST_C unter der Schwelle).
+static const int8_t THERM_WARN_C  = 70;  // ab hier max. Stufe 4 (Index 3) - Einfach: Standard
+static const int8_t THERM_HOT_C   = 80;  // ab hier max. Stufe 3 (Index 2) - Einfach: Klein
 static const int8_t THERM_HYST_C  = 5;
 
 // Taster-LED Blinkperiode je nach Temperatur
@@ -133,6 +155,12 @@ static const uint16_t CHG_FLAT_MV     = 5;         // Anstieg kleiner als das gi
 static const uint16_t CHG_FLAT_S      = 20 * 60;   // so lange kein Anstieg -> voll
 static const uint16_t CHG_MAX_S       = 10 * 3600; // Sicherheit: spaetestens dann Anzeige beenden
 static const uint16_t CHG_GAP_MS      = 2000;      // Pause zwischen den Blink-Gruppen
+// Beim Laden fliesst der Ladestrom durch Zelle, Kabel und Schutz-FETs -> gemessene Spannung
+// ist um I_lade * R zu hoch. Fuer die Anzeige wird das abgezogen. (In der CV-Phase am Ende
+// sinkt der Strom, da steht die Anzeige aber ohnehin schon auf 6.)
+static const uint16_t CHG_I_MA        = 1000;      // TP4056-Ladestrom (R_PROG 1,2k -> 1 A, ANNAHME)
+static const uint16_t BAT_R_MOHM      = 150;       // 100 mOhm Zelle+Kabel gemessen + ~50 Schutz-FETs/Platine
+static const uint16_t CHG_COMP_MV     = (uint32_t)CHG_I_MA * BAT_R_MOHM / 1000;
 
 // ============================================================================
 //  Zeitbasis: TCB0, 1 ms Interrupt
@@ -400,11 +428,21 @@ static uint8_t battLevel(uint16_t mv) {
     return n;
 }
 
-static void startBatteryDisplay(uint16_t now) {
-    battShowCount  = battLevel(vbatMv);
+// n kurze Blitzer auf der Taster-LED (Akkustand bzw. Programmnummer)
+static void startBlinkCount(uint8_t n, uint16_t now) {
+    battShowCount  = n;
     battShowT0     = now;
     battShowActive = true;
 }
+
+static void startBatteryDisplay(uint16_t now) {
+    startBlinkCount(battLevel(vbatMv), now);
+}
+
+// Programm: 0 = Normal, 1 = Einfach (EEPROM-Adresse 0; leer/0xFF = Normal)
+static uint8_t  prog = 0;
+static bool     progArm = false;    // 5 s gehalten -> wartet auf 3 Klicks
+static uint16_t progArmT;
 
 // ============================================================================
 //  Taster-Aktionen
@@ -428,6 +466,25 @@ static Mode seqMode;
 
 // Wird SOFORT bei jedem Klick aufgerufen (n = wievielter Klick im Paket)
 static void onClickImmediate(uint8_t n, uint16_t now) {
+    if (progArm) {                                  // Programmwechsel: 3 Klicks zaehlen
+        seqMode  = MODE_OFF;                        //   -> onClicksDone tut nichts
+        progArmT = now;
+        if (n >= 3) {
+            progArm = false;
+            prog ^= 1;
+            EEPROM.update(0, prog);
+            startBlinkCount(prog + 1, now);         // 1 Blinker = Normal, 2 = Einfach
+        }
+        return;
+    }
+
+    if (prog) {                                     // Einfach: jeder Klick ein / aus
+        seqMode = MODE_OFF;
+        if (mode == MODE_OFF) { level = SIMPLE_STD; turnOn(MODE_ON, now); }
+        else                  setMode(MODE_OFF, now);
+        return;
+    }
+
     if (n == 1) seqMode = mode;
 
     switch (seqMode) {
@@ -452,33 +509,46 @@ static void onClicksDone(uint8_t n, uint16_t now) {
     if (seqMode == MODE_ON) {
         if (n == 1) {
             if (level < maxLevel())  level++;       // heller
-            else if (lowStage || uvMax < NUM_LEVELS - 1)
-                                     startDoubleBlink(now);  // gesperrt wegen Akku -> Doppelblink
+            else if (maxLevel() < NUM_LEVELS - 1)
+                                     startDoubleBlink(now);  // gesperrt (Akku/Hitze) -> Doppelblink
         }                                           // 2 und 3 Klicks: schon sofort erledigt
     } else if (seqMode == MODE_STROBE && n == 1) {
         setMode(MODE_ON, now);                      // Strobe -> normal
     }
 }
 
-static void onMediumPress(uint16_t now) {
-    if (mode == MODE_ON) {
-        if (level > maxLevel()) level = maxLevel();
-        if (level > 0) level--;
-    } else if (mode == MODE_STROBE) {
-        setMode(MODE_ON, now);
+// Beim Halten: nach CLICK_MAX_MS und dann alle HOLD_REPEAT_MS aufgerufen.
+// pressMode = Modus beim Druecken, held = Dauer seit dem Druecken
+static void onHoldStep(Mode pressMode, uint16_t held, uint16_t now) {
+    if (pressMode == MODE_OFF) {                    // aus: nur Programmwechsel
+        if (mode == MODE_OFF && held >= PROG_HOLD_MS) {
+            progArm  = true;                        // Taster-LED leuchtet -> loslassen, 3x klicken
+            progArmT = now;
+        }
+        return;
     }
-}
-
-static void onLongPress(uint16_t now) {
-    startBatteryDisplay(now);
+    if (pressMode == MODE_STROBE) {                 // Strobe -> normal (einmal, nicht weiter dimmen)
+        if (mode == MODE_STROBE) setMode(MODE_ON, now);
+        return;
+    }
+    if (mode != MODE_ON) return;
+    uint8_t m = maxLevel();
+    if (prog) {                                     // Einfach: Standard -> Max -> Klein -> Standard
+        uint8_t next = level + 1;
+        level = (next > m || next >= NUM_LEVELS) ? SIMPLE_LOW : next;
+    } else {                                        // Normal: dunkler
+        if (level > m) level = m;
+        if (level > 0) level--;
+    }
 }
 
 // ============================================================================
 //  Taster-Auswertung
 // ============================================================================
-static bool     btnRaw = false, btnStable = false, longFired = false;
-static uint16_t btnChangeT, pressT0, releaseT;
+static bool     btnRaw = false, btnStable = false, holdFired = false;
+static uint16_t btnChangeT, pressT0, holdT, releaseT;
 static uint8_t  clicks = 0;
+static Mode     pressMode;
 
 static void buttonUpdate(uint16_t now) {
     bool raw = !(PORTA.IN & BTN_bm);   // gedrueckt = low
@@ -487,28 +557,28 @@ static void buttonUpdate(uint16_t now) {
     if (raw != btnStable && since(btnChangeT, now) >= DEBOUNCE_MS) {
         btnStable = raw;
         if (btnStable) {                          // gedrueckt
-            pressT0   = now;
-            longFired = false;
-        } else {                                  // losgelassen
-            uint16_t dur = since(pressT0, now);
-            if (longFired) {
-                // langer Druck wurde schon ausgefuehrt
-            } else if (dur < CLICK_MAX_MS) {
-                if (clicks < 255) clicks++;
-                releaseT = now;
-                onClickImmediate(clicks, now);
-            } else {
-                clicks = 0;
-                onMediumPress(now);
-            }
+            pressT0 = holdT = now;
+            holdFired = false;
+            pressMode = mode;
+        } else if (holdFired) {                   // losgelassen nach Halten
+            if (progArm) progArmT = now;          //   3-s-Fenster fuer die Klicks ab jetzt
+        } else {                                  // losgelassen: Klick
+            if (clicks < 255) clicks++;
+            releaseT = now;
+            onClickImmediate(clicks, now);
         }
     }
 
-    if (btnStable && !longFired && since(pressT0, now) >= LONG_MS) {
-        longFired = true;
+    // Halten: erster Schritt nach CLICK_MAX_MS, dann alle HOLD_REPEAT_MS
+    if (btnStable && since(holdT, now) >= (holdFired ? HOLD_REPEAT_MS : CLICK_MAX_MS)) {
+        holdT = now;
+        holdFired = true;
         clicks = 0;
-        onLongPress(now);
+        onHoldStep(pressMode, since(pressT0, now), now);
     }
+
+    // Programmwechsel nicht abgeschlossen -> abbrechen
+    if (progArm && !btnStable && since(progArmT, now) >= PROG_ARM_MS) progArm = false;
 
     if (!btnStable && clicks && since(releaseT, now) >= MULTICLICK_GAP_MS) {
         uint8_t n = clicks;
@@ -521,15 +591,13 @@ static void buttonUpdate(uint16_t now) {
 //  Ueberwachung Akku / Temperatur
 // ============================================================================
 static void updateThermalLimit() {
-    if (tempC >= THERM_HOT_C) {
-        thermMax = 0;
-    } else if (tempC >= THERM_WARN_C) {
-        if (thermMax > 2) thermMax = 2;
-        if (thermMax == 0 && tempC < THERM_HOT_C - THERM_HYST_C) thermMax = 2;
-    } else {
-        if (tempC < THERM_WARN_C - THERM_HYST_C) thermMax = NUM_LEVELS - 1;
-        else if (thermMax == 0) thermMax = 2;
-    }
+    uint8_t m = thermMax;
+    if (tempC >= THERM_HOT_C)                         m = 2;   // max. Stufe 3
+    else if (tempC >= THERM_WARN_C && m > 3)          m = 3;   // max. Stufe 4
+    if (m == 2 && tempC < THERM_HOT_C - THERM_HYST_C)  m = 3;  // Freigabe mit Hysterese
+    if (m == 3 && tempC < THERM_WARN_C - THERM_HYST_C) m = NUM_LEVELS - 1;
+    thermMax = m;
+    if (level > m) level = m;   // Stufe selbst runter -> nach dem Abkuehlen kein Zurueckspringen
 }
 
 static void monitorUpdate(uint16_t now) {
@@ -635,7 +703,7 @@ static void chargeTick(uint16_t now) {
         chgState = CHG_NONE;
         return;
     }
-    chgLevel = battLevel(v);
+    chgLevel = battLevel(v - CHG_COMP_MV);      // Ladestrom x Innenwiderstand abziehen
 
     switch (chgState) {
     case CHG_NONE:                              // gerade angesteckt (oder Lampe ausgeschaltet)
@@ -693,7 +761,9 @@ static void outputUpdate(uint16_t now) {
 
     // Taster-LED
     bool tled = false;
-    if (battShowActive) {
+    if (progArm) {
+        tled = true;                                              // Programmwechsel bereit
+    } else if (battShowActive) {
         uint16_t e = since(battShowT0, now);
         uint16_t blinkLen = battShowCount * (BATT_ON_MS + BATT_OFF_MS);
         if (e < BATT_PAUSE_MS) {
@@ -730,7 +800,7 @@ static void outputUpdate(uint16_t now) {
 // ============================================================================
 static bool canSleep() {
     return mode == MODE_OFF && !btnRaw && !btnStable && clicks == 0 &&
-           !battShowActive && !blinkActive && chgState != CHG_ACTIVE;
+           !battShowActive && !blinkActive && chgState != CHG_ACTIVE && !progArm;
 }
 
 static void goToSleep() {
@@ -768,6 +838,8 @@ void setup() {
     initTimers();
     initAdc();
     sei();
+
+    prog = (EEPROM.read(0) == 1);       // leer (0xFF, z.B. nach dem Flashen) = Normal
 
     vbatMv = readVbatMv();
     tempC  = readTempC();
