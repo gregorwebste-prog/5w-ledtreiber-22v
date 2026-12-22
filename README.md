@@ -287,6 +287,14 @@ Akkuspannung mit Multimeter messen, Anzeige vergleichen und anpassen:
 VREF_MV = 1100 × U_echt / U_angezeigt
 ```
 
+**Testprogramm dafür:** [`src/test_spannung.cpp`](src/test_spannung.cpp), eigene Umgebung `testspannung`
+(`pio run -e testspannung -t upload`, zurück zur Lampe mit `pio run -t upload`).
+- Klick = Haupt-LED an/aus, ganz schwach (3 %); startet aus, geht unter 2,9 V von selbst aus.
+- Taster-LED blinkt die Spannung auf 0,01 V gerundet, **ohne die „3,“**: Zehntel × blinken – 1,5 s Pause – Hundertstel × blinken – 3 s Pause – neuer Messwert.
+  Ziffer 0 = ein langer Blinker (1 s). Beispiel 3,47 V → 4× … 7×.
+  Bei Spannung außerhalb 3,00 – 3,99 V kommt vorher ein schnelles Flackern.
+- Gleichzeitig mit dem Multimeter am Akku bzw. an VDD messen und `VREF_MV` (in beiden Dateien) anpassen.
+
 ---
 
 ## Bauen und Flashen
